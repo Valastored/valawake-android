@@ -445,7 +445,7 @@ fun SettingsTab(store: Store, settings: Settings, onRefresh: () -> Unit) {
         PermissionRows()
 
         Spacer(Modifier.height(24.dp))
-        Text("ValaWake 1.0 · par valastor", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text("ValaWake 1.0.1 · par valastor", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.height(24.dp))
     }
 
