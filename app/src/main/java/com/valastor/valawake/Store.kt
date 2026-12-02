@@ -24,7 +24,10 @@ data class Settings(
     val links: List<IcsLink> = emptyList(),
     val lastSync: Long = 0L,
     val theme: Int = 0,                                 // 0 = système, 1 = clair, 2 = sombre
-    val manualAlarms: List<ManualAlarm> = emptyList()   // réveils manuels (comme une horloge normale)
+    val manualAlarms: List<ManualAlarm> = emptyList(),  // réveils manuels (comme une horloge normale)
+    val timers: List<TimerItem> = emptyList(),
+    val stopwatch: Stopwatch = Stopwatch(),
+    val timerRingtoneUri: String? = null                // null = sonnerie d'alarme par défaut
 )
 
 /**
@@ -107,7 +110,29 @@ class Store private constructor(context: Context) {
                             enabled = m.optBoolean("enabled", true)
                         )
                     }
-                } ?: emptyList()
+                } ?: emptyList(),
+                timers = o.optJSONArray("timers")?.let { a ->
+                    (0 until a.length()).map { i ->
+                        val t = a.getJSONObject(i)
+                        TimerItem(
+                            id = t.getInt("id"),
+                            label = t.optString("label"),
+                            durationMs = t.getLong("dur"),
+                            running = t.optBoolean("run"),
+                            endAt = t.optLong("end"),
+                            remainingMs = t.optLong("rem", t.getLong("dur"))
+                        )
+                    }
+                } ?: emptyList(),
+                stopwatch = o.optJSONObject("sw")?.let { w ->
+                    Stopwatch(
+                        running = w.optBoolean("run"),
+                        startAt = w.optLong("start"),
+                        accumMs = w.optLong("acc"),
+                        laps = w.optJSONArray("laps")?.let { l -> (0 until l.length()).map { l.getLong(it) } } ?: emptyList()
+                    )
+                } ?: Stopwatch(),
+                timerRingtoneUri = if (o.has("timerRingtone") && !o.isNull("timerRingtone")) o.getString("timerRingtone") else null
             )
         } catch (e: Exception) {
             Settings()
@@ -133,6 +158,13 @@ class Store private constructor(context: Context) {
                     .put("days", JSONArray(it.days.sorted())).put("label", it.label)
                     .put("ringtone", it.ringtoneUri ?: JSONObject.NULL).put("enabled", it.enabled)
             }))
+            .put("timers", JSONArray(s.timers.map {
+                JSONObject().put("id", it.id).put("label", it.label).put("dur", it.durationMs)
+                    .put("run", it.running).put("end", it.endAt).put("rem", it.remainingMs)
+            }))
+            .put("sw", JSONObject().put("run", s.stopwatch.running).put("start", s.stopwatch.startAt)
+                .put("acc", s.stopwatch.accumMs).put("laps", JSONArray(s.stopwatch.laps)))
+            .put("timerRingtone", s.timerRingtoneUri ?: JSONObject.NULL)
         prefs.edit().putString("settings", o.toString()).apply()
     }
 

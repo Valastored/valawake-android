@@ -65,3 +65,54 @@ data class ManualAlarm(
     val ringtoneUri: String? = null,   // null = sonnerie des réglages
     val enabled: Boolean = true
 )
+
+/** Un minuteur. Temps en millisecondes ; endAt = heure de fin (epoch ms) quand il tourne. */
+data class TimerItem(
+    val id: Int,
+    val label: String,
+    val durationMs: Long,
+    val running: Boolean = false,
+    val endAt: Long = 0L,
+    val remainingMs: Long = durationMs
+) {
+    /** Lancé ou en pause (pas remis à zéro). */
+    val isActive: Boolean get() = running || remainingMs != durationMs
+    fun remaining(now: Long = System.currentTimeMillis()): Long = if (running) (endAt - now).coerceAtLeast(0) else remainingMs
+    val displayName: String get() = label.ifBlank { "Minuteur de ${formatDurationName(durationMs)}" }
+}
+
+/** Le chronomètre. startAt = moment (epoch ms) du dernier démarrage ; laps = temps total à chaque tour. */
+data class Stopwatch(
+    val running: Boolean = false,
+    val startAt: Long = 0L,
+    val accumMs: Long = 0L,
+    val laps: List<Long> = emptyList()
+) {
+    fun elapsed(now: Long = System.currentTimeMillis()): Long = accumMs + if (running) now - startAt else 0L
+}
+
+/** « 5 min », « 1 h 30 », « 45 s » */
+fun formatDurationName(ms: Long): String {
+    val s = ms / 1000
+    val h = s / 3600; val m = (s % 3600) / 60; val sec = s % 60
+    return listOfNotNull(
+        if (h > 0) "$h h" else null,
+        if (m > 0) "$m min" else null,
+        if (sec > 0 && h == 0L) "$sec s" else null
+    ).joinToString(" ").ifEmpty { "0 s" }
+}
+
+/** « 04:59 » ou « 1:04:59 » (arrondi à la seconde supérieure, comme une horloge) */
+fun formatCountdown(ms: Long): String {
+    val s = (ms + 999) / 1000
+    val h = s / 3600; val m = (s % 3600) / 60; val sec = s % 60
+    return if (h > 0) "%d:%02d:%02d".format(h, m, sec) else "%02d:%02d".format(m, sec)
+}
+
+/** « 01:23.45 » ou « 1:01:23.45 » */
+fun formatStopwatch(ms: Long): String {
+    val cs = (ms / 10) % 100
+    val s = ms / 1000
+    val h = s / 3600; val m = (s % 3600) / 60; val sec = s % 60
+    return if (h > 0) "%d:%02d:%02d.%02d".format(h, m, sec, cs) else "%02d:%02d.%02d".format(m, sec, cs)
+}

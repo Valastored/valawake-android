@@ -29,7 +29,7 @@ import java.time.Instant
 import java.time.format.DateTimeFormatter
 
 /** Ce qui est en train de sonner (affiché par AlarmActivity et par l'app). */
-data class RingInfo(val title: String, val location: String, val courseStart: Long, val manual: Boolean)
+data class RingInfo(val title: String, val location: String, val courseStart: Long, val manual: Boolean, val timerId: Int = -1)
 
 /**
  * Fait sonner le réveil : son en boucle (canal « alarme »), vibration, notification plein écran
@@ -50,7 +50,10 @@ class AlarmService : Service() {
             ACTION_RING -> ring(intent)
             ACTION_STOP -> stopAlarm()
             ACTION_SNOOZE -> {
-                if (_ringing.value != null) {
+                val info = _ringing.value
+                if (info != null && info.timerId >= 0) {
+                    ClockManager.restartOneMinute(this, info.timerId) // minuteur : +1 min
+                } else if (info != null) {
                     AlarmScheduler.snooze(this, Store.get(this).settings.value.snoozeMinutes, extras)
                 }
                 stopAlarm()
@@ -67,7 +70,8 @@ class AlarmService : Service() {
             title = extras.getString(AlarmScheduler.EXTRA_TITLE) ?: "Réveil",
             location = extras.getString(AlarmScheduler.EXTRA_LOCATION) ?: "",
             courseStart = extras.getLong(AlarmScheduler.EXTRA_COURSE_START, 0L),
-            manual = manualId != -1
+            manual = manualId != -1,
+            timerId = extras.getInt(AlarmScheduler.EXTRA_TIMER_ID, -1)
         )
         _ringing.value = info
 
@@ -99,6 +103,9 @@ class AlarmService : Service() {
             val alarm = store.settings.value.manualAlarms.firstOrNull { it.id == manualId }
             if (alarm != null && alarm.days.isEmpty()) store.upsertManual(alarm.copy(enabled = false))
         }
+
+        // Minuteur terminé : il revient à sa durée de départ
+        if (info.timerId >= 0) ClockManager.onTimerFired(this, info.timerId)
 
         // Arrêt automatique au bout de 10 minutes
         handler.removeCallbacksAndMessages(null)
@@ -202,7 +209,11 @@ class AlarmService : Service() {
 
         return NotificationCompat.Builder(this, CHANNEL)
             .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
-            .setContentTitle(if (info.manual) "⏰ ${info.title}" else "⏰ Réveil — cours")
+            .setContentTitle(when {
+                info.timerId >= 0 -> "⏳ Minuteur terminé"
+                info.manual -> "⏰ ${info.title}"
+                else -> "⏰ Réveil — cours"
+            })
             .setContentText(text)
             .setCategory(NotificationCompat.CATEGORY_ALARM)
             .setPriority(NotificationCompat.PRIORITY_MAX)
@@ -212,7 +223,7 @@ class AlarmService : Service() {
             .setFullScreenIntent(fullScreen, true)
             .setContentIntent(fullScreen)
             .setDeleteIntent(stop) // notification balayée = réveil arrêté (sinon plus aucun moyen de l'arrêter)
-            .addAction(0, "Rappel $snoozeMin min", snooze)
+            .addAction(0, if (info.timerId >= 0) "+1 min" else "Rappel $snoozeMin min", snooze)
             .addAction(0, "Arrêter", stop)
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             .build()

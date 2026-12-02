@@ -62,7 +62,7 @@ fun RingingScreen(info: RingInfo, snoozeMinutes: Int, onAction: (String) -> Unit
         contentAlignment = Alignment.Center
     ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(32.dp)) {
-            Text("⏰", fontSize = 64.sp)
+            Text(if (info.timerId >= 0) "⏳" else "⏰", fontSize = 64.sp)
             Text(now.format(DateTimeFormatter.ofPattern("HH:mm")), fontSize = 84.sp, fontWeight = FontWeight.Bold, color = Color.White)
             Spacer(Modifier.height(16.dp))
             if (info.courseStart > 0) {
@@ -76,6 +76,7 @@ fun RingingScreen(info: RingInfo, snoozeMinutes: Int, onAction: (String) -> Unit
                 )
                 Text("dans ${minutesLeft / 60} h ${"%02d".format(minutesLeft % 60)}", color = Color.White.copy(alpha = 0.85f), fontSize = 16.sp)
             } else {
+                if (info.timerId >= 0) Text("Temps écoulé", color = Color.White.copy(alpha = 0.8f), fontSize = 16.sp)
                 Text(info.title, color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
             }
             Spacer(Modifier.height(48.dp))
@@ -84,7 +85,7 @@ fun RingingScreen(info: RingInfo, snoozeMinutes: Int, onAction: (String) -> Unit
                 modifier = Modifier.fillMaxWidth().height(60.dp),
                 shape = RoundedCornerShape(30.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = Color.White.copy(alpha = 0.25f))
-            ) { Text("Rappel dans $snoozeMinutes min", fontSize = 18.sp, color = Color.White) }
+            ) { Text(if (info.timerId >= 0) "+1 min" else "Rappel dans $snoozeMinutes min", fontSize = 18.sp, color = Color.White) }
             Spacer(Modifier.height(16.dp))
             Button(
                 onClick = { onAction(AlarmService.ACTION_STOP) },

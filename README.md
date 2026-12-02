@@ -13,6 +13,8 @@
 - 🌗 Thème système, clair ou sombre
 - 🧪 Bouton « Tester l'alarme »
 - ⏰ **Réveils manuels** (onglet Réveils), comme l'horloge du téléphone : une fois ou jours choisis, nom et sonnerie propres à chaque réveil
+- ⏳ **Minuteurs** : plusieurs en même temps, cercle de progression, +1 min, notification avec le temps restant, sonnerie plein écran à la fin
+- ⏱️ **Chronomètre** avec tours (meilleur et pire tour en couleur), visible dans la notification
 
 ## 📥 Télécharger et installer
 

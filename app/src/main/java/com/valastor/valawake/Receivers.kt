@@ -24,6 +24,7 @@ class BootReceiver : BroadcastReceiver() {
             try {
                 AlarmScheduler.reschedule(context.applicationContext)
                 Sync.schedulePeriodic(context.applicationContext)
+                ClockNotifier.refresh(context.applicationContext)
             } finally {
                 pending.finish()
             }

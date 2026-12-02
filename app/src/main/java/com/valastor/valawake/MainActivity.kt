@@ -92,6 +92,8 @@ fun App() {
     val courses by store.courses.collectAsState()
     val scope = rememberCoroutineScope()
     var tab by remember { mutableIntStateOf(0) }
+    var showIgnored by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { ClockNotifier.refresh(context) }
     var syncing by remember { mutableStateOf(false) }
 
     fun refresh(showToast: Boolean) {
@@ -140,16 +142,25 @@ fun App() {
             NavigationBar {
                 NavigationBarItem(tab == 0, { tab = 0 }, { Icon(Icons.Default.School, null) }, label = { Text("Cours") })
                 NavigationBarItem(tab == 1, { tab = 1 }, { Icon(Icons.Default.Alarm, null) }, label = { Text("Réveils") })
-                NavigationBarItem(tab == 2, { tab = 2 }, { Icon(Icons.Default.VisibilityOff, null) }, label = { Text("Ignorés") })
-                NavigationBarItem(tab == 3, { tab = 3 }, { Icon(Icons.Default.Settings, null) }, label = { Text("Réglages") })
+                NavigationBarItem(tab == 2, { tab = 2 }, { Icon(Icons.Default.HourglassBottom, null) }, label = { Text("Minuteurs") })
+                NavigationBarItem(tab == 3, { tab = 3 }, { Icon(Icons.Default.Timer, null) }, label = { Text("Chrono") })
+                NavigationBarItem(tab == 4, { tab = 4 }, { Icon(Icons.Default.Settings, null) }, label = { Text("Réglages") })
             }
         }
     ) { padding ->
         Box(Modifier.padding(padding).fillMaxSize()) {
             when (tab) {
-                0 -> AlarmsTab(store, settings, courses) { tab = 3 }
-                1 -> ManualTab(store, settings) { tab = 3 }
-                2 -> IgnoredTab(store, settings, courses)
+                0 -> if (showIgnored) {
+                    Column {
+                        TextButton(onClick = { showIgnored = false }, modifier = Modifier.padding(start = 8.dp)) {
+                            Icon(Icons.Default.ArrowBack, null); Spacer(Modifier.width(6.dp)); Text("Retour aux réveils des cours")
+                        }
+                        IgnoredTab(store, settings, courses)
+                    }
+                } else AlarmsTab(store, settings, courses, openIgnored = { showIgnored = true }) { tab = 4 }
+                1 -> ManualTab(store, settings) { tab = 4 }
+                2 -> TimersTab(store, settings)
+                3 -> StopwatchTab(settings)
                 else -> SettingsTab(store, settings) { refresh(true) }
             }
         }
@@ -165,7 +176,7 @@ private fun Store.change(context: android.content.Context, t: (Settings) -> Sett
 // ===================== Onglet Réveils =====================
 
 @Composable
-fun AlarmsTab(store: Store, settings: Settings, courses: List<Course>, openSettings: () -> Unit) {
+fun AlarmsTab(store: Store, settings: Settings, courses: List<Course>, openIgnored: () -> Unit, openSettings: () -> Unit) {
     val context = LocalContext.current
     var now by remember { mutableLongStateOf(System.currentTimeMillis() / 1000) }
     LaunchedEffect(Unit) { while (true) { kotlinx.coroutines.delay(30_000); now = System.currentTimeMillis() / 1000 } }
@@ -174,6 +185,12 @@ fun AlarmsTab(store: Store, settings: Settings, courses: List<Course>, openSetti
 
     LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item { MissingPermissionsBanner(openSettings) }
+        item {
+            OutlinedButton(onClick = openIgnored, modifier = Modifier.fillMaxWidth()) {
+                Icon(Icons.Default.VisibilityOff, null); Spacer(Modifier.width(8.dp))
+                Text("Cours ignorés" + if (settings.ignoredSubjects.isNotEmpty()) " (${settings.ignoredSubjects.size})" else "")
+            }
+        }
         item {
             Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)) {
                 Column(Modifier.fillMaxWidth().padding(18.dp)) {
@@ -355,6 +372,12 @@ fun SettingsTab(store: Store, settings: Settings, onRefresh: () -> Unit) {
         if (res.resultCode == android.app.Activity.RESULT_OK) store.update { it.copy(ringtoneUri = uri?.toString()) }
     }
 
+    val timerRingtoneLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
+        @Suppress("DEPRECATION")
+        val uri: Uri? = res.data?.getParcelableExtra(RingtoneManager.EXTRA_RINGTONE_PICKED_URI)
+        if (res.resultCode == android.app.Activity.RESULT_OK) store.update { it.copy(timerRingtoneUri = uri?.toString()) }
+    }
+
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 4.dp)) {
 
         // ----- Apparence -----
@@ -413,6 +436,16 @@ fun SettingsTab(store: Store, settings: Settings, onRefresh: () -> Unit) {
             }
             ringtoneLauncher.launch(i)
         }) { Icon(Icons.Default.MusicNote, null) }
+        val timerRingName = remember(settings.timerRingtoneUri) { ringtoneTitle(context, settings.timerRingtoneUri) ?: "Alarme par défaut" }
+        SettingRow("Son des minuteurs", timerRingName, onClick = {
+            timerRingtoneLauncher.launch(Intent(RingtoneManager.ACTION_RINGTONE_PICKER).apply {
+                putExtra(RingtoneManager.EXTRA_RINGTONE_TYPE, RingtoneManager.TYPE_ALARM)
+                putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_DEFAULT, true)
+                putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_SILENT, false)
+                putExtra(RingtoneManager.EXTRA_RINGTONE_TITLE, "Son des minuteurs")
+                putExtra(RingtoneManager.EXTRA_RINGTONE_EXISTING_URI, settings.timerRingtoneUri?.let { Uri.parse(it) })
+            })
+        }) { Icon(Icons.Default.HourglassBottom, null) }
         SettingRow("Vibration") { Switch(settings.vibrate, { v -> store.update { it.copy(vibrate = v) } }) }
         Text("Rappel (snooze)", Modifier.padding(top = 8.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -450,7 +483,7 @@ fun SettingsTab(store: Store, settings: Settings, onRefresh: () -> Unit) {
         PermissionRows()
 
         Spacer(Modifier.height(24.dp))
-        Text("ValaWake 1.1 · par valastor", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text("ValaWake 1.2 · par valastor", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.height(24.dp))
     }
 

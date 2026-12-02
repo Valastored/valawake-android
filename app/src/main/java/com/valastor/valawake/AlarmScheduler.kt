@@ -20,6 +20,8 @@ object AlarmScheduler {
     const val EXTRA_OFFSET = "offset"
     const val EXTRA_MANUAL_ID = "manual_id"
     const val EXTRA_RINGTONE = "ringtone"
+    const val EXTRA_TIMER_ID = "timer_id"
+    private const val TIMER_BASE = 600_000
     private const val SNOOZE_CODE = 999_999
     private const val TEST_CODE = 999_998
     private const val MANUAL_BASE = 400_000
@@ -59,6 +61,22 @@ object AlarmScheduler {
         for (m in settings.manualAlarms) {
             val trigger = ManualPlanner.nextTrigger(m) ?: continue
             set(trigger, MANUAL_BASE + m.id, manualExtras(m))
+        }
+        // 4. Fin des minuteurs qui tournent (alarme exacte, sans l'icône réveil de la barre d'état)
+        for (t in settings.timers.filter { it.running }) {
+            val code = TIMER_BASE + t.id
+            val extras = Bundle().apply {
+                putString(EXTRA_TITLE, t.displayName)
+                putInt(EXTRA_TIMER_ID, t.id)
+                settings.timerRingtoneUri?.let { putString(EXTRA_RINGTONE, it) }
+            }
+            try {
+                val at = maxOf(t.endAt, System.currentTimeMillis() + 500)
+                am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pendingIntent(context, code, extras))
+                codes += code
+            } catch (e: SecurityException) {
+                e.printStackTrace()
+            }
         }
         store.scheduledCodes = codes
     }
