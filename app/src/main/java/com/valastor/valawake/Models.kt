@@ -54,3 +54,14 @@ private val HOLIDAY_REGEX = Regex(
 
 /** Fuseau des cours (comme EpiValastor) : on affiche et on calcule toujours en heure de Paris. */
 val PARIS: ZoneId = ZoneId.of("Europe/Paris")
+
+/** Un réveil manuel, comme dans l'horloge du téléphone. days : 1 = lundi … 7 = dimanche ; vide = une seule fois. */
+data class ManualAlarm(
+    val id: Int,
+    val hour: Int,
+    val minute: Int,
+    val days: Set<Int> = emptySet(),
+    val label: String = "",
+    val ringtoneUri: String? = null,   // null = sonnerie des réglages
+    val enabled: Boolean = true
+)

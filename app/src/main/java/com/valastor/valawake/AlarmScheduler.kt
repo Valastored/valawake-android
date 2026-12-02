@@ -5,18 +5,25 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.os.Build
+import android.os.Bundle
 
 /**
  * Programme les réveils avec AlarmManager.setAlarmClock : vraie alarme (icône réveil dans la barre d'état,
- * sonne même en mode Économie d'énergie / Doze).
+ * sonne même en mode Économie d'énergie / Doze). Deux sortes de réveils :
+ * - automatiques (avant le premier cours), codes = minute du déclenchement
+ * - manuels (comme une horloge normale), codes = MANUAL_BASE + id
  */
 object AlarmScheduler {
     const val EXTRA_TITLE = "title"
     const val EXTRA_LOCATION = "location"
     const val EXTRA_COURSE_START = "course_start"
     const val EXTRA_OFFSET = "offset"
+    const val EXTRA_MANUAL_ID = "manual_id"
+    const val EXTRA_RINGTONE = "ringtone"
     private const val SNOOZE_CODE = 999_999
-    private const val HORIZON_SECONDS = 8L * 86400 // on programme les 8 prochains jours
+    private const val TEST_CODE = 999_998
+    private const val MANUAL_BASE = 400_000
+    private const val HORIZON_SECONDS = 8L * 86400 // réveils de cours : les 8 prochains jours
 
     fun canScheduleExact(context: Context): Boolean {
         val am = context.getSystemService(AlarmManager::class.java)
@@ -31,39 +38,39 @@ object AlarmScheduler {
         // 1. On annule tout ce qui avait été programmé
         for (code in store.scheduledCodes) am.cancel(pendingIntent(context, code, null))
 
-        // 2. On reprogramme les réveils à venir
-        val now = System.currentTimeMillis() / 1000
-        val alarms = Planner.upcomingAlarms(store.courses.value, store.settings.value)
-            .filter { it.trigger - now <= HORIZON_SECONDS }
         val codes = mutableSetOf<Int>()
-        for (a in alarms) {
-            val code = (a.trigger / 60).toInt() // une alarme par minute maximum
-            val pi = pendingIntent(context, code, a)
-            val show = PendingIntent.getActivity(
-                context, 0, Intent(context, MainActivity::class.java),
-                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-            )
+        fun set(trigger: Long, code: Int, extras: Bundle) {
             try {
-                am.setAlarmClock(AlarmManager.AlarmClockInfo(a.trigger * 1000, show), pi)
+                am.setAlarmClock(AlarmManager.AlarmClockInfo(trigger * 1000, showIntent(context)), pendingIntent(context, code, extras))
                 codes += code
             } catch (e: SecurityException) {
                 e.printStackTrace() // autorisation « alarmes exactes » refusée
             }
         }
+
+        // 2. Réveils des cours
+        val now = System.currentTimeMillis() / 1000
+        val settings = store.settings.value
+        Planner.upcomingAlarms(store.courses.value, settings)
+            .filter { it.trigger - now <= HORIZON_SECONDS }
+            .forEach { a -> set(a.trigger, (a.trigger / 60).toInt(), courseExtras(a)) }
+
+        // 3. Réveils manuels : prochaine sonnerie de chacun
+        for (m in settings.manualAlarms) {
+            val trigger = ManualPlanner.nextTrigger(m) ?: continue
+            set(trigger, MANUAL_BASE + m.id, manualExtras(m))
+        }
         store.scheduledCodes = codes
     }
 
     /** Rappel (snooze) dans X minutes. */
-    fun snooze(context: Context, minutes: Int, title: String, location: String, courseStart: Long) {
+    fun snooze(context: Context, minutes: Int, extras: Bundle) {
         val am = context.getSystemService(AlarmManager::class.java)
         val trigger = System.currentTimeMillis() / 1000 + minutes * 60L
-        val alarm = PlannedAlarm(trigger, -minutes, title, courseStart, location)
-        val show = PendingIntent.getActivity(
-            context, 0, Intent(context, MainActivity::class.java),
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-        )
+        // Un rappel ne désactive rien : -2 = « réveil manuel » sans id
+        val copy = Bundle(extras).apply { if (getInt(EXTRA_MANUAL_ID, -1) >= 0) putInt(EXTRA_MANUAL_ID, -2) }
         try {
-            am.setAlarmClock(AlarmManager.AlarmClockInfo(trigger * 1000, show), pendingIntent(context, SNOOZE_CODE, alarm))
+            am.setAlarmClock(AlarmManager.AlarmClockInfo(trigger * 1000, showIntent(context)), pendingIntent(context, SNOOZE_CODE, copy))
         } catch (e: SecurityException) {
             e.printStackTrace()
         }
@@ -73,27 +80,37 @@ object AlarmScheduler {
     fun test(context: Context, seconds: Int = 10) {
         val am = context.getSystemService(AlarmManager::class.java)
         val trigger = System.currentTimeMillis() / 1000 + seconds
-        val alarm = PlannedAlarm(trigger, 0, "Test ValaWake", trigger + 3600, "")
-        val show = PendingIntent.getActivity(
-            context, 0, Intent(context, MainActivity::class.java),
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-        )
+        val extras = Bundle().apply {
+            putString(EXTRA_TITLE, "Test ValaWake")
+            putLong(EXTRA_COURSE_START, trigger + 3600)
+        }
         try {
-            am.setAlarmClock(AlarmManager.AlarmClockInfo(trigger * 1000, show), pendingIntent(context, SNOOZE_CODE - 1, alarm))
+            am.setAlarmClock(AlarmManager.AlarmClockInfo(trigger * 1000, showIntent(context)), pendingIntent(context, TEST_CODE, extras))
         } catch (e: SecurityException) {
             e.printStackTrace()
         }
     }
 
-    private fun pendingIntent(context: Context, code: Int, alarm: PlannedAlarm?): PendingIntent {
-        val intent = Intent(context, AlarmReceiver::class.java).apply {
-            if (alarm != null) {
-                putExtra(EXTRA_TITLE, alarm.courseTitle)
-                putExtra(EXTRA_LOCATION, alarm.courseLocation)
-                putExtra(EXTRA_COURSE_START, alarm.courseStart)
-                putExtra(EXTRA_OFFSET, alarm.offsetMinutes)
-            }
-        }
+    private fun courseExtras(a: PlannedAlarm) = Bundle().apply {
+        putString(EXTRA_TITLE, a.courseTitle)
+        putString(EXTRA_LOCATION, a.courseLocation)
+        putLong(EXTRA_COURSE_START, a.courseStart)
+        putInt(EXTRA_OFFSET, a.offsetMinutes)
+    }
+
+    private fun manualExtras(m: ManualAlarm) = Bundle().apply {
+        putString(EXTRA_TITLE, m.label.ifBlank { "Réveil" })
+        putInt(EXTRA_MANUAL_ID, m.id)
+        m.ringtoneUri?.let { putString(EXTRA_RINGTONE, it) }
+    }
+
+    private fun showIntent(context: Context) = PendingIntent.getActivity(
+        context, 0, Intent(context, MainActivity::class.java),
+        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+    )
+
+    private fun pendingIntent(context: Context, code: Int, extras: Bundle?): PendingIntent {
+        val intent = Intent(context, AlarmReceiver::class.java).apply { extras?.let { putExtras(it) } }
         return PendingIntent.getBroadcast(
             context, code, intent,
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT

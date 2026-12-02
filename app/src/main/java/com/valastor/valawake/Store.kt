@@ -23,7 +23,8 @@ data class Settings(
     val snoozeMinutes: Int = 5,
     val links: List<IcsLink> = emptyList(),
     val lastSync: Long = 0L,
-    val theme: Int = 0                                  // 0 = système, 1 = clair, 2 = sombre
+    val theme: Int = 0,                                 // 0 = système, 1 = clair, 2 = sombre
+    val manualAlarms: List<ManualAlarm> = emptyList()   // réveils manuels (comme une horloge normale)
 )
 
 /**
@@ -60,6 +61,17 @@ class Store private constructor(context: Context) {
         setCourses(_courses.value.filterNot { it.calendar == link.name })
     }
 
+    // ---------- Réveils manuels ----------
+
+    fun upsertManual(alarm: ManualAlarm) = update { s ->
+        val others = s.manualAlarms.filterNot { it.id == alarm.id }
+        s.copy(manualAlarms = (others + alarm).sortedBy { it.hour * 60 + it.minute })
+    }
+
+    fun deleteManual(id: Int) = update { s -> s.copy(manualAlarms = s.manualAlarms.filterNot { it.id == id }) }
+
+    fun nextManualId(): Int = (_settings.value.manualAlarms.maxOfOrNull { it.id } ?: 0) + 1
+
     private fun loadSettings(): Settings {
         val json = prefs.getString("settings", null) ?: return Settings()
         return try {
@@ -81,7 +93,21 @@ class Store private constructor(context: Context) {
                     }
                 } ?: emptyList(),
                 lastSync = o.optLong("lastSync", 0L),
-                theme = o.optInt("theme", 0)
+                theme = o.optInt("theme", 0),
+                manualAlarms = o.optJSONArray("manual")?.let { a ->
+                    (0 until a.length()).map { i ->
+                        val m = a.getJSONObject(i)
+                        ManualAlarm(
+                            id = m.getInt("id"),
+                            hour = m.getInt("h"),
+                            minute = m.getInt("m"),
+                            days = m.optJSONArray("days")?.let { d -> (0 until d.length()).map { d.getInt(it) }.toSet() } ?: emptySet(),
+                            label = m.optString("label"),
+                            ringtoneUri = if (m.has("ringtone") && !m.isNull("ringtone")) m.getString("ringtone") else null,
+                            enabled = m.optBoolean("enabled", true)
+                        )
+                    }
+                } ?: emptyList()
             )
         } catch (e: Exception) {
             Settings()
@@ -102,6 +128,11 @@ class Store private constructor(context: Context) {
             .put("links", JSONArray(s.links.map { JSONObject().put("id", it.id).put("name", it.name).put("url", it.url) }))
             .put("lastSync", s.lastSync)
             .put("theme", s.theme)
+            .put("manual", JSONArray(s.manualAlarms.map {
+                JSONObject().put("id", it.id).put("h", it.hour).put("m", it.minute)
+                    .put("days", JSONArray(it.days.sorted())).put("label", it.label)
+                    .put("ringtone", it.ringtoneUri ?: JSONObject.NULL).put("enabled", it.enabled)
+            }))
         prefs.edit().putString("settings", o.toString()).apply()
     }
 

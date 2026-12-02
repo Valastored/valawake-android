@@ -119,6 +119,13 @@ fun App() {
         ) notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
     }
 
+    // Ça sonne pendant qu'on ouvre l'app : écran pour arrêter, quoi qu'il arrive
+    val ringing by AlarmService.ringing.collectAsState()
+    ringing?.let { info ->
+        RingingScreen(info, settings.snoozeMinutes) { action -> AlarmService.send(context, action) }
+        return
+    }
+
     Scaffold(
         topBar = {
             TopAppBar(
@@ -131,16 +138,18 @@ fun App() {
         },
         bottomBar = {
             NavigationBar {
-                NavigationBarItem(tab == 0, { tab = 0 }, { Icon(Icons.Default.Alarm, null) }, label = { Text("Réveils") })
-                NavigationBarItem(tab == 1, { tab = 1 }, { Icon(Icons.Default.VisibilityOff, null) }, label = { Text("Cours ignorés") })
-                NavigationBarItem(tab == 2, { tab = 2 }, { Icon(Icons.Default.Settings, null) }, label = { Text("Réglages") })
+                NavigationBarItem(tab == 0, { tab = 0 }, { Icon(Icons.Default.School, null) }, label = { Text("Cours") })
+                NavigationBarItem(tab == 1, { tab = 1 }, { Icon(Icons.Default.Alarm, null) }, label = { Text("Réveils") })
+                NavigationBarItem(tab == 2, { tab = 2 }, { Icon(Icons.Default.VisibilityOff, null) }, label = { Text("Ignorés") })
+                NavigationBarItem(tab == 3, { tab = 3 }, { Icon(Icons.Default.Settings, null) }, label = { Text("Réglages") })
             }
         }
     ) { padding ->
         Box(Modifier.padding(padding).fillMaxSize()) {
             when (tab) {
-                0 -> AlarmsTab(store, settings, courses) { tab = 2 }
-                1 -> IgnoredTab(store, settings, courses)
+                0 -> AlarmsTab(store, settings, courses) { tab = 3 }
+                1 -> ManualTab(store, settings) { tab = 3 }
+                2 -> IgnoredTab(store, settings, courses)
                 else -> SettingsTab(store, settings) { refresh(true) }
             }
         }
@@ -164,6 +173,7 @@ fun AlarmsTab(store: Store, settings: Settings, courses: List<Course>, openSetti
     val next = plans.flatMap { it.alarms }.minByOrNull { it.trigger }
 
     LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        item { MissingPermissionsBanner(openSettings) }
         item {
             Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)) {
                 Column(Modifier.fillMaxWidth().padding(18.dp)) {
@@ -392,12 +402,7 @@ fun SettingsTab(store: Store, settings: Settings, onRefresh: () -> Unit) {
 
         // ----- Son -----
         SectionTitle("Sonnerie")
-        val ringtoneName = remember(settings.ringtoneUri) {
-            val uri = settings.ringtoneUri?.let { Uri.parse(it) }
-                ?: RingtoneManager.getActualDefaultRingtoneUri(context, RingtoneManager.TYPE_ALARM)
-            try { uri?.let { RingtoneManager.getRingtone(context, it)?.getTitle(context) } } catch (_: Exception) { null }
-                ?: "Alarme par défaut"
-        }
+        val ringtoneName = remember(settings.ringtoneUri) { ringtoneTitle(context, settings.ringtoneUri) ?: "Alarme par défaut" }
         SettingRow("Son du réveil", ringtoneName, onClick = {
             val i = Intent(RingtoneManager.ACTION_RINGTONE_PICKER).apply {
                 putExtra(RingtoneManager.EXTRA_RINGTONE_TYPE, RingtoneManager.TYPE_ALARM)
@@ -445,7 +450,7 @@ fun SettingsTab(store: Store, settings: Settings, onRefresh: () -> Unit) {
         PermissionRows()
 
         Spacer(Modifier.height(24.dp))
-        Text("ValaWake 1.0.1 · par valastor", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text("ValaWake 1.1 · par valastor", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.height(24.dp))
     }
 
@@ -483,6 +488,7 @@ fun PermissionRows() {
         val notifOk = nm.areNotificationsEnabled()
         val fullScreenOk = Build.VERSION.SDK_INT < 34 || nm.canUseFullScreenIntent()
         val exactOk = AlarmScheduler.canScheduleExact(context)
+        val overlayOk = AndroidSettings.canDrawOverlays(context)
         val batteryOk = pm.isIgnoringBatteryOptimizations(context.packageName)
 
         PermRow("Notifications", notifOk) {
@@ -492,6 +498,9 @@ fun PermissionRows() {
             if (Build.VERSION.SDK_INT >= 34) context.startActivity(
                 Intent(AndroidSettings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, Uri.parse("package:${context.packageName}"))
             )
+        }
+        PermRow("Afficher par-dessus les autres applis (écran de réveil quand le téléphone est déverrouillé)", overlayOk) {
+            context.startActivity(Intent(AndroidSettings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${context.packageName}")))
         }
         PermRow("Alarmes exactes", exactOk) {
             if (Build.VERSION.SDK_INT >= 31) context.startActivity(
@@ -560,6 +569,231 @@ fun LinkDialog(onDismiss: () -> Unit, onConfirm: (String, String) -> Unit) {
             }
         },
         confirmButton = { TextButton(onClick = { onConfirm(name, url) }, enabled = valid) { Text("Ajouter") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Annuler") } }
+    )
+}
+
+
+// ===================== Réveils manuels =====================
+
+fun ringtoneTitle(context: android.content.Context, uri: String?): String? {
+    val u = uri?.let { Uri.parse(it) } ?: RingtoneManager.getActualDefaultRingtoneUri(context, RingtoneManager.TYPE_ALARM)
+    return try { u?.let { RingtoneManager.getRingtone(context, it)?.getTitle(context) } } catch (_: Exception) { null }
+}
+
+/** Avertissement si une autorisation indispensable à l'écran de réveil manque. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun MissingPermissionsBanner(openSettings: () -> Unit) {
+    val context = LocalContext.current
+    var tick by remember { mutableIntStateOf(0) }
+    val lifecycle = androidx.compose.ui.platform.LocalLifecycleOwner.current
+    DisposableEffect(lifecycle) {
+        val obs = androidx.lifecycle.LifecycleEventObserver { _, e -> if (e == androidx.lifecycle.Lifecycle.Event.ON_RESUME) tick++ }
+        lifecycle.lifecycle.addObserver(obs)
+        onDispose { lifecycle.lifecycle.removeObserver(obs) }
+    }
+    val nm = context.getSystemService(NotificationManager::class.java)
+    val missing = remember(tick) {
+        buildList {
+            if (!nm.areNotificationsEnabled()) add("notifications")
+            if (Build.VERSION.SDK_INT >= 34 && !nm.canUseFullScreenIntent()) add("plein écran")
+            if (!AndroidSettings.canDrawOverlays(context)) add("affichage par-dessus les autres applis")
+            if (!AlarmScheduler.canScheduleExact(context)) add("alarmes exactes")
+        }
+    }
+    if (missing.isEmpty()) return
+    Card(
+        onClick = openSettings,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Default.Warning, null, tint = MaterialTheme.colorScheme.onErrorContainer)
+            Spacer(Modifier.width(10.dp))
+            Text(
+                "Autorisation manquante (${missing.joinToString(", ")}) : l'écran pour arrêter le réveil peut ne pas s'afficher. Touche pour corriger.",
+                color = MaterialTheme.colorScheme.onErrorContainer, style = MaterialTheme.typography.bodySmall
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ManualTab(store: Store, settings: Settings, openSettings: () -> Unit) {
+    val context = LocalContext.current
+    var editing by remember { mutableStateOf<ManualAlarm?>(null) }
+    var now by remember { mutableLongStateOf(System.currentTimeMillis() / 1000) }
+    LaunchedEffect(Unit) { while (true) { kotlinx.coroutines.delay(30_000); now = System.currentTimeMillis() / 1000 } }
+
+    Box(Modifier.fillMaxSize()) {
+        LazyColumn(
+            contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 100.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            item { MissingPermissionsBanner(openSettings) }
+            if (settings.manualAlarms.isEmpty()) item {
+                Text(
+                    "Aucun réveil. Appuie sur + pour en ajouter un.",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 24.dp)
+                )
+            }
+            items(settings.manualAlarms, key = { it.id }) { a ->
+                val next = remember(a, now) { ManualPlanner.nextTrigger(a) }
+                val subtitle = when {
+                    !a.enabled -> "Inactive"
+                    a.days.isEmpty() && next != null ->
+                        dayLabel(Instant.ofEpochSecond(next).atZone(java.time.ZoneId.systemDefault()).toLocalDate())
+                    else -> ManualPlanner.describeDays(a.days)
+                }
+                Card(
+                    onClick = { editing = a },
+                    colors = CardDefaults.cardColors(
+                        containerColor = if (a.enabled) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant
+                    ),
+                    shape = androidx.compose.foundation.shape.RoundedCornerShape(28.dp)
+                ) {
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 20.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                listOf(a.label, subtitle).filter { it.isNotBlank() }.joinToString(" · "),
+                                style = MaterialTheme.typography.titleMedium,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                "%02d:%02d".format(a.hour, a.minute),
+                                fontSize = 56.sp,
+                                fontWeight = if (a.enabled) FontWeight.Bold else FontWeight.Light
+                            )
+                            if (a.enabled && next != null) {
+                                Text(ManualPlanner.formatIn(next, now), style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                        Switch(a.enabled, { v ->
+                            store.upsertManual(a.copy(enabled = v))
+                            AlarmScheduler.reschedule(context)
+                        })
+                    }
+                }
+            }
+        }
+        FloatingActionButton(
+            onClick = { editing = ManualAlarm(id = store.nextManualId(), hour = 7, minute = 0) },
+            modifier = Modifier.align(Alignment.BottomEnd).padding(20.dp)
+        ) { Icon(Icons.Default.Add, "Ajouter un réveil") }
+    }
+
+    editing?.let { alarm ->
+        val isNew = settings.manualAlarms.none { it.id == alarm.id }
+        ManualAlarmDialog(
+            initial = alarm,
+            isNew = isNew,
+            onDismiss = { editing = null },
+            onSave = { saved ->
+                val enabled = saved.copy(enabled = true)
+                store.upsertManual(enabled)
+                AlarmScheduler.reschedule(context)
+                ManualPlanner.nextTrigger(enabled)?.let {
+                    Toast.makeText(context, "Réveil réglé : sonne ${ManualPlanner.formatIn(it)}", Toast.LENGTH_SHORT).show()
+                }
+                editing = null
+            },
+            onDelete = {
+                store.deleteManual(alarm.id)
+                AlarmScheduler.reschedule(context)
+                editing = null
+            }
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ManualAlarmDialog(initial: ManualAlarm, isNew: Boolean, onDismiss: () -> Unit, onSave: (ManualAlarm) -> Unit, onDelete: () -> Unit) {
+    val context = LocalContext.current
+    var alarm by remember { mutableStateOf(initial) }
+    val ringtoneLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
+        if (res.resultCode == android.app.Activity.RESULT_OK) {
+            @Suppress("DEPRECATION")
+            val uri: Uri? = res.data?.getParcelableExtra(RingtoneManager.EXTRA_RINGTONE_PICKED_URI)
+            alarm = alarm.copy(ringtoneUri = uri?.toString())
+        }
+    }
+    val letters = listOf("L", "M", "M", "J", "V", "S", "D")
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (isNew) "Nouveau réveil" else "Modifier le réveil") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                // Heure
+                Text(
+                    "%02d:%02d".format(alarm.hour, alarm.minute),
+                    fontSize = 56.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.fillMaxWidth().clickable {
+                        TimePickerDialog(context, { _, h, m -> alarm = alarm.copy(hour = h, minute = m) }, alarm.hour, alarm.minute, true).show()
+                    },
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                )
+                // Jours
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    letters.forEachIndexed { i, l ->
+                        val day = i + 1
+                        val on = day in alarm.days
+                        Surface(
+                            shape = androidx.compose.foundation.shape.CircleShape,
+                            color = if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
+                            modifier = Modifier.size(34.dp).clickable {
+                                alarm = alarm.copy(days = if (on) alarm.days - day else alarm.days + day)
+                            }
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Text(l, color = if (on) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
+                Text(ManualPlanner.describeDays(alarm.days), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                // Nom
+                OutlinedTextField(
+                    alarm.label, { alarm = alarm.copy(label = it.take(40)) },
+                    label = { Text("Nom (ex. Sport)") }, singleLine = true, modifier = Modifier.fillMaxWidth()
+                )
+                // Sonnerie
+                val ringName = remember(alarm.ringtoneUri) {
+                    if (alarm.ringtoneUri == null) "Celle des réglages" else ringtoneTitle(context, alarm.ringtoneUri) ?: "Sonnerie choisie"
+                }
+                Row(
+                    Modifier.fillMaxWidth().clickable {
+                        ringtoneLauncher.launch(Intent(RingtoneManager.ACTION_RINGTONE_PICKER).apply {
+                            putExtra(RingtoneManager.EXTRA_RINGTONE_TYPE, RingtoneManager.TYPE_ALARM)
+                            putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_DEFAULT, true)
+                            putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_SILENT, false)
+                            putExtra(RingtoneManager.EXTRA_RINGTONE_TITLE, "Sonnerie du réveil")
+                            putExtra(RingtoneManager.EXTRA_RINGTONE_EXISTING_URI, alarm.ringtoneUri?.let { Uri.parse(it) })
+                        })
+                    }.padding(vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Default.MusicNote, null)
+                    Spacer(Modifier.width(10.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text("Sonnerie")
+                        Text(ringName, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    if (alarm.ringtoneUri != null) {
+                        TextButton(onClick = { alarm = alarm.copy(ringtoneUri = null) }) { Text("Par défaut") }
+                    }
+                }
+                if (!isNew) {
+                    TextButton(onClick = onDelete, colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)) {
+                        Icon(Icons.Default.Delete, null); Spacer(Modifier.width(6.dp)); Text("Supprimer ce réveil")
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = { onSave(alarm) }) { Text("Enregistrer") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Annuler") } }
     )
 }

@@ -12,6 +12,7 @@
 - 🔄 Synchro automatique toutes les 6 h + à l'ouverture, réveils reprogrammés après un redémarrage
 - 🌗 Thème système, clair ou sombre
 - 🧪 Bouton « Tester l'alarme »
+- ⏰ **Réveils manuels** (onglet Réveils), comme l'horloge du téléphone : une fois ou jours choisis, nom et sonnerie propres à chaque réveil
 
 ## 📥 Télécharger et installer
 
@@ -33,6 +34,7 @@ Tous les autres agendas au format ICS (Google Agenda, Outlook…) fonctionnent a
 Dans **Réglages › Fiabilité**, tout doit être vert :
 - **Notifications** autorisées
 - **Écran plein écran** autorisé (Android 14+)
+- **Afficher par-dessus les autres applis** (pour que l'écran de réveil s'ouvre aussi quand le téléphone est déverrouillé)
 - **Alarmes exactes** autorisées
 - **Batterie sans restriction** (recommandé, pour la synchro en arrière-plan)
 
