@@ -111,7 +111,7 @@ fun App() {
     }
 
     // Synchro à l'ouverture
-    LaunchedEffect(Unit) { if (settings.links.isNotEmpty()) refresh(false) else AlarmScheduler.reschedule(context) }
+    LaunchedEffect(Unit) { if (settings.links.isNotEmpty() || settings.followEpiValastor) refresh(false) else AlarmScheduler.reschedule(context) }
 
     // Demande l'autorisation des notifications (Android 13+)
     val notifLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
@@ -188,7 +188,8 @@ fun AlarmsTab(store: Store, settings: Settings, courses: List<Course>, openIgnor
         item {
             OutlinedButton(onClick = openIgnored, modifier = Modifier.fillMaxWidth()) {
                 Icon(Icons.Default.VisibilityOff, null); Spacer(Modifier.width(8.dp))
-                Text("Cours ignorés" + if (settings.ignoredSubjects.isNotEmpty()) " (${settings.ignoredSubjects.size})" else "")
+                val ignoredCount = (settings.ignoredSubjects + if (settings.followEpiValastor) settings.epiHidden else emptySet()).size
+                Text("Cours ignorés" + if (ignoredCount > 0) " ($ignoredCount)" else "")
             }
         }
         item {
@@ -319,20 +320,24 @@ fun IgnoredTab(store: Store, settings: Settings, courses: List<Course>) {
         LazyColumn(Modifier.weight(1f)) {
             items(shown, key = { it }) { title ->
                 val ignored = title in settings.ignoredSubjects
+                val hiddenInEpi = settings.followEpiValastor && title in settings.epiHidden
                 Row(
-                    Modifier.fillMaxWidth().clickable {
+                    Modifier.fillMaxWidth().clickable(enabled = !hiddenInEpi) {
                         store.change(context) {
                             it.copy(ignoredSubjects = if (ignored) it.ignoredSubjects - title else it.ignoredSubjects + title)
                         }
                     }.padding(vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Checkbox(!ignored, null)
+                    Checkbox(!ignored && !hiddenInEpi, null, enabled = !hiddenInEpi)
                     Spacer(Modifier.width(8.dp))
-                    Text(
-                        title,
-                        color = if (ignored) MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f) else MaterialTheme.colorScheme.onSurface
-                    )
+                    Column {
+                        Text(
+                            title,
+                            color = if (ignored || hiddenInEpi) MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f) else MaterialTheme.colorScheme.onSurface
+                        )
+                        if (hiddenInEpi) Text("Masquée dans EpiValastor", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                    }
                 }
             }
         }
@@ -460,21 +465,41 @@ fun SettingsTab(store: Store, settings: Settings, onRefresh: () -> Unit) {
         }) { Icon(Icons.Default.PlayArrow, null); Spacer(Modifier.width(6.dp)); Text("Tester l'alarme") }
 
         // ----- Agendas -----
+        // ----- EpiValastor -----
+        SectionTitle("EpiValastor")
+        val epiInstalled = remember { EpiValastorLink.isInstalled(context) }
+        SettingRow(
+            "Synchroniser avec EpiValastor",
+            if (!epiInstalled) "EpiValastor n'est pas installée sur ce téléphone"
+            else "Les réveils suivent les emplois du temps activés dans EpiValastor"
+        ) {
+            Switch(settings.followEpiValastor, { on ->
+                store.update { it.copy(followEpiValastor = on) }
+                if (on) onRefresh()
+            }, enabled = epiInstalled || settings.followEpiValastor)
+        }
+
         SectionTitle("Agendas (liens ICS)")
         if (settings.links.isEmpty()) Text("Aucun agenda.", style = MaterialTheme.typography.bodySmall)
         settings.links.forEach { link ->
             SettingRow(link.name, link.url.take(48) + if (link.url.length > 48) "…" else "") {
-                IconButton(onClick = { store.removeLink(link.id); AlarmScheduler.reschedule(context) }) {
-                    Icon(Icons.Default.Delete, "Supprimer")
+                // Agendas repris d'EpiValastor : on les gère dans EpiValastor
+                if (!settings.followEpiValastor) {
+                    IconButton(onClick = { store.removeLink(link.id); AlarmScheduler.reschedule(context) }) {
+                        Icon(Icons.Default.Delete, "Supprimer")
+                    }
                 }
             }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(onClick = { showLinkDialog = true }) { Icon(Icons.Default.Add, null); Spacer(Modifier.width(6.dp)); Text("Ajouter") }
-            if (settings.links.isNotEmpty()) OutlinedButton(onClick = onRefresh) { Text("Actualiser") }
+            if (!settings.followEpiValastor) {
+                OutlinedButton(onClick = { showLinkDialog = true }) { Icon(Icons.Default.Add, null); Spacer(Modifier.width(6.dp)); Text("Ajouter") }
+            }
+            if (settings.links.isNotEmpty() || settings.followEpiValastor) OutlinedButton(onClick = onRefresh) { Text("Actualiser") }
         }
         Text(
-            "Sur Zeus : « Générer un lien ICS », choisis Group, sélectionne tes groupes un par un, puis copie le lien ici.",
+            if (settings.followEpiValastor) "Pour ajouter ou retirer un emploi du temps, fais-le dans EpiValastor."
+            else "Sur Zeus : « Générer un lien ICS », choisis Group, sélectionne tes groupes un par un, puis copie le lien ici.",
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp)
         )
 
@@ -483,7 +508,7 @@ fun SettingsTab(store: Store, settings: Settings, onRefresh: () -> Unit) {
         PermissionRows()
 
         Spacer(Modifier.height(24.dp))
-        Text("ValaWake 1.2 · par valastor", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text("ValaWake 1.4 · par valastor", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.height(24.dp))
     }
 

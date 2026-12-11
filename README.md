@@ -15,6 +15,7 @@
 - ⏰ **Réveils manuels** (onglet Réveils), comme l'horloge du téléphone : une fois ou jours choisis, nom et sonnerie propres à chaque réveil
 - ⏳ **Minuteurs** : plusieurs en même temps, cercle de progression, +1 min, notification avec le temps restant, sonnerie plein écran à la fin
 - ⏱️ **Chronomètre** avec tours (meilleur et pire tour en couleur), visible dans la notification
+- 🔗 **Synchro avec [EpiValastor](https://github.com/Valastored/epivalastor-android)** (Réglages › EpiValastor) : les réveils suivent les emplois du temps activés dans EpiValastor et ignorent les matières qui y sont masquées
 
 ## 📥 Télécharger et installer
 
@@ -28,6 +29,8 @@
 2. Choisis **Group**, puis sélectionne tes groupes **un par un**.
 3. Copie le lien généré.
 4. Dans ValaWake : **Réglages › Agendas › Ajouter**, colle le lien et valide.
+
+Si tu utilises déjà EpiValastor sur le même téléphone, pas besoin de lien : active **Réglages › EpiValastor › Synchroniser avec EpiValastor**.
 
 Tous les autres agendas au format ICS (Google Agenda, Outlook…) fonctionnent aussi.
 

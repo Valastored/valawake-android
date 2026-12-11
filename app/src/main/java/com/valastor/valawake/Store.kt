@@ -27,8 +27,13 @@ data class Settings(
     val manualAlarms: List<ManualAlarm> = emptyList(),  // réveils manuels (comme une horloge normale)
     val timers: List<TimerItem> = emptyList(),
     val stopwatch: Stopwatch = Stopwatch(),
-    val timerRingtoneUri: String? = null                // null = sonnerie d'alarme par défaut
-)
+    val timerRingtoneUri: String? = null,               // null = sonnerie d'alarme par défaut
+    val followEpiValastor: Boolean = false,             // agendas repris d'EpiValastor
+    val epiHidden: Set<String> = emptySet()             // matières masquées dans EpiValastor
+) {
+    /** Matières sans réveil : celles décochées ici + celles masquées dans EpiValastor. */
+    fun isIgnored(title: String) = title in ignoredSubjects || (followEpiValastor && title in epiHidden)
+}
 
 /**
  * Stockage : réglages dans les SharedPreferences, cours dans un fichier JSON.
@@ -132,7 +137,9 @@ class Store private constructor(context: Context) {
                         laps = w.optJSONArray("laps")?.let { l -> (0 until l.length()).map { l.getLong(it) } } ?: emptyList()
                     )
                 } ?: Stopwatch(),
-                timerRingtoneUri = if (o.has("timerRingtone") && !o.isNull("timerRingtone")) o.getString("timerRingtone") else null
+                timerRingtoneUri = if (o.has("timerRingtone") && !o.isNull("timerRingtone")) o.getString("timerRingtone") else null,
+                followEpiValastor = o.optBoolean("followEpi", false),
+                epiHidden = o.optJSONArray("epiHidden")?.let { a -> (0 until a.length()).map { a.getString(it) }.toSet() } ?: emptySet()
             )
         } catch (e: Exception) {
             Settings()
@@ -165,6 +172,8 @@ class Store private constructor(context: Context) {
             .put("sw", JSONObject().put("run", s.stopwatch.running).put("start", s.stopwatch.startAt)
                 .put("acc", s.stopwatch.accumMs).put("laps", JSONArray(s.stopwatch.laps)))
             .put("timerRingtone", s.timerRingtoneUri ?: JSONObject.NULL)
+            .put("followEpi", s.followEpiValastor)
+            .put("epiHidden", JSONArray(s.epiHidden.toList()))
         prefs.edit().putString("settings", o.toString()).apply()
     }
 

@@ -19,6 +19,11 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
 
+    <!-- Lire les emplois du temps d'EpiValastor -->
+    <queries>
+        <package android:name="com.example.epivalastor" />
+    </queries>
+
     <application
         android:allowBackup="true"
         android:icon="@mipmap/ic_launcher"
@@ -59,6 +64,15 @@
         <receiver
             android:name=".ClockActionReceiver"
             android:exported="false" />
+
+        <!-- EpiValastor prévient quand ses agendas / matières masquées changent -->
+        <receiver
+            android:name=".EpiChangedReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="com.valastor.valawake.EPI_CHANGED" />
+            </intent-filter>
+        </receiver>
 
         <receiver
             android:name=".BootReceiver"

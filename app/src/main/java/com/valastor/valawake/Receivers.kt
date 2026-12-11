@@ -16,6 +16,24 @@ class AlarmReceiver : BroadcastReceiver() {
     }
 }
 
+/** EpiValastor signale un changement (agenda, matière masquée) : on se resynchronise si on le suit. */
+class EpiChangedReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        val app = context.applicationContext
+        if (!Store.get(app).settings.value.followEpiValastor) return
+        val pending = goAsync()
+        Thread {
+            try {
+                kotlinx.coroutines.runBlocking { Sync.run(app) }
+            } catch (e: Exception) {
+                e.printStackTrace()
+            } finally {
+                pending.finish()
+            }
+        }.start()
+    }
+}
+
 /** Redémarrage du téléphone, mise à jour, changement d'heure : on reprogramme tout. */
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {

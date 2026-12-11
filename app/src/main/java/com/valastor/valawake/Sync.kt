@@ -24,6 +24,21 @@ object Sync {
     suspend fun run(context: Context): Int = mutex.withLock {
         withContext(Dispatchers.IO) {
             val store = Store.get(context)
+            // Option « EpiValastor » : on reprend ses emplois du temps (agendas activés seulement)
+            if (store.settings.value.followEpiValastor) {
+                EpiValastorLink.read(context)?.let { epiLinks ->
+                    store.update { s ->
+                        val kept = epiLinks.map { (name, url) ->
+                            s.links.firstOrNull { it.url == url }?.copy(name = name) ?: IcsLink(java.util.UUID.randomUUID().toString(), name, url)
+                        }
+                        s.copy(links = kept)
+                    }
+                    // Cours des agendas retirés d'EpiValastor : oubliés
+                    val names = epiLinks.map { it.first }.toSet()
+                    store.setCourses(store.courses.value.filter { it.calendar in names })
+                }
+                EpiValastorLink.readHidden(context)?.let { hidden -> store.update { it.copy(epiHidden = hidden) } }
+            }
             val links = store.settings.value.links
             var failures = 0
             val fresh = mutableListOf<Course>()

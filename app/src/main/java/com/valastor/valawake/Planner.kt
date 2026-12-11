@@ -11,7 +11,7 @@ object Planner {
         val today = LocalDate.now(PARIS)
         // Cours qui comptent : pas férié / vacances, pas une matière ignorée
         val byDay = courses
-            .filter { !it.isHoliday && it.title !in s.ignoredSubjects }
+            .filter { !it.isHoliday && !s.isIgnored(it.title) }
             .groupBy { it.date }
 
         return (0 until days).map { i ->
