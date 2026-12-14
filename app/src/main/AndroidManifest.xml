@@ -21,6 +21,7 @@
 
     <!-- Lire les emplois du temps d'EpiValastor -->
     <queries>
+        <package android:name="com.valastor.epivalastor" />
         <package android:name="com.example.epivalastor" />
     </queries>
 
